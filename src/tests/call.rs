@@ -33,7 +33,7 @@ static COPY_LIKE: Signature = Signature {
 };
 
 fn copy_like() -> Shader {
-    Shader::new(&COPY_LIKE, ShaderBinary::Native(Native(copy)))
+    Shader::new(&COPY_LIKE, ShaderBinary::Native(Native(copy))).unwrap()
 }
 
 fn tensor_id() -> GlobalId<TensorSpec> {

@@ -52,7 +52,7 @@ static SCALE_LIKE: Signature = Signature {
 };
 
 fn scale_like() -> Shader {
-    Shader::new(&SCALE_LIKE, ShaderBinary::Native(Native(scale)))
+    Shader::new(&SCALE_LIKE, ShaderBinary::Native(Native(scale))).unwrap()
 }
 
 static ADD_LIKE: Signature = Signature {
@@ -70,7 +70,7 @@ static ADD_LIKE: Signature = Signature {
 };
 
 fn add_like() -> Shader {
-    Shader::new(&ADD_LIKE, ShaderBinary::Native(Native(add)))
+    Shader::new(&ADD_LIKE, ShaderBinary::Native(Native(add))).unwrap()
 }
 
 fn device() -> ComputeDevice<CpuBackend> {
@@ -440,7 +440,7 @@ static SCALE_UINT: Signature = Signature {
 };
 
 fn scale_uint() -> Shader {
-    Shader::new(&SCALE_UINT, ShaderBinary::Native(Native(scale)))
+    Shader::new(&SCALE_UINT, ShaderBinary::Native(Native(scale))).unwrap()
 }
 
 #[test]

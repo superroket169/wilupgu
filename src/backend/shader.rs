@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
 use crate::backend::dtype::DataKind;
+use crate::error::Error;
 
 /// What a shader does with one tensor slot, and the kind the slot holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,11 +146,41 @@ pub struct Shader {
     binary: ShaderBinary,
 }
 
+impl ShaderBinary {
+    /// True if a run of this code can't reach memory past its buffers, on
+    /// every backend that takes it: WGSL, GLSL and SPIR-V go through wgpu,
+    /// which bounds every access, and native code is safe Rust. PTX and
+    /// cubin run as they are.
+    pub fn is_checked(&self) -> bool {
+        !matches!(self, ShaderBinary::Ptx(_) | ShaderBinary::Cubin(_))
+    }
+}
+
 impl Shader {
-    /// `binary` must be the code `signature` describes: the safe layer checks
-    /// every run against the signature, and the code must keep to it (its
-    /// slots, its meta, its `min_lens`). Nothing checks the pair itself.
-    pub fn new(signature: &'static Signature, binary: ShaderBinary) -> Self {
+    /// `binary` should be the code `signature` describes: the safe layer
+    /// checks every run against the signature, and nothing checks the pair
+    /// itself. A mismatch gives wrong results, not undefined behavior,
+    /// because the binary is one whose accesses are bounded.
+    ///
+    /// Fails with [`Error::UncheckedBinary`] for PTX and cubin; those take
+    /// [`Shader::new_unchecked`].
+    pub fn new(signature: &'static Signature, binary: ShaderBinary) -> Result<Self, Error> {
+        if binary.is_checked() {
+            Ok(Self { signature, binary })
+        } else {
+            Err(Error::UncheckedBinary {
+                shader: signature.name,
+            })
+        }
+    }
+
+    /// Like [`Shader::new`], for any binary.
+    ///
+    /// # Safety
+    /// The code reads and writes no tensor slot past what
+    /// `signature.min_lens` gives for the run's meta and workgroup count,
+    /// and keeps to the slots' roles and kinds and the meta's fields.
+    pub unsafe fn new_unchecked(signature: &'static Signature, binary: ShaderBinary) -> Self {
         Self { signature, binary }
     }
 

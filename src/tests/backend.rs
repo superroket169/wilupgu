@@ -47,7 +47,7 @@ static COPY_SHADER: Signature = Signature {
 };
 
 fn copy_shader() -> Shader {
-    Shader::new(&COPY_SHADER, ShaderBinary::Native(Native(copy)))
+    Shader::new(&COPY_SHADER, ShaderBinary::Native(Native(copy))).unwrap()
 }
 
 // x[0] = n as f32
@@ -69,7 +69,7 @@ static META_SHADER: Signature = Signature {
 };
 
 fn meta_shader() -> Shader {
-    Shader::new(&META_SHADER, ShaderBinary::Native(Native(meta_echo)))
+    Shader::new(&META_SHADER, ShaderBinary::Native(Native(meta_echo))).unwrap()
 }
 
 #[test]
@@ -398,7 +398,7 @@ static WIDE_SHADER: Signature = Signature {
 
 #[test]
 fn cover_rounds_up_to_whole_workgroups() {
-    let wide = Shader::new(&WIDE_SHADER, ShaderBinary::Native(Native(copy)));
+    let wide = Shader::new(&WIDE_SHADER, ShaderBinary::Native(Native(copy))).unwrap();
     let x = |len| Workgroups::cover(len, &wide).dims();
     assert_eq!(x(0), [0, 1, 1]);
     assert_eq!(x(1), [1, 1, 1]);
@@ -406,4 +406,25 @@ fn cover_rounds_up_to_whole_workgroups() {
     assert_eq!(x(257), [2, 1, 1]);
     assert_eq!(x(1000), [4, 1, 1]);
     assert_eq!(Workgroups::cover(5, &copy_shader()).dims(), [5, 1, 1]);
+}
+
+#[test]
+fn safe_code_builds_only_checked_binaries() {
+    use crate::backend::shader::{Cubin, Ptx, Wgsl};
+    use std::borrow::Cow;
+
+    let ptx = ShaderBinary::Ptx(Ptx(Cow::Borrowed("")));
+    let cubin = ShaderBinary::Cubin(Cubin(Cow::Borrowed(&[])));
+    for binary in [ptx.clone(), cubin] {
+        assert!(!binary.is_checked());
+        assert!(matches!(
+            Shader::new(&COPY_SHADER, binary),
+            Err(crate::Error::UncheckedBinary { shader: "Copy" })
+        ));
+    }
+    // SAFETY: never built into a node, so the code never runs.
+    let _ = unsafe { Shader::new_unchecked(&COPY_SHADER, ptx) };
+
+    let wgsl = ShaderBinary::Wgsl(Wgsl(Cow::Borrowed("")));
+    assert!(Shader::new(&COPY_SHADER, wgsl).is_ok());
 }

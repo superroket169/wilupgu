@@ -54,13 +54,35 @@ impl PortableShader {
     /// The [`Shader`] for backend `B`: native or WGSL code as it is, or the
     /// CUDA code compiled to PTX with NVRTC when `compile-nvrtc` is on. Fails
     /// with [`Error::UnsupportedBinary`] if `B` runs none of these.
+    ///
+    /// The CUDA code is taken only from this crate's builtins, which keep to
+    /// their `min_lens` (docs/SHADERS.md). Any other table's fails with
+    /// [`Error::UncheckedBinary`]; it takes
+    /// [`shader_for_unchecked`](Self::shader_for_unchecked).
     pub fn shader_for<B: Dispatch>(&'static self) -> Result<Shader, Error> {
+        let builtin = ALL.iter().any(|b| std::ptr::eq(*b, self));
+        // SAFETY: the CUDA code is trusted only for a builtin.
+        unsafe { self.build::<B>(builtin) }
+    }
+
+    /// Like [`shader_for`](Self::shader_for), taking the CUDA code of any
+    /// table.
+    ///
+    /// # Safety
+    /// The CUDA code keeps to [`Shader::new_unchecked`]'s rules.
+    pub unsafe fn shader_for_unchecked<B: Dispatch>(&'static self) -> Result<Shader, Error> {
+        // SAFETY: the caller vouches for the CUDA code.
+        unsafe { self.build::<B>(true) }
+    }
+
+    // Safety: if `trust_cuda`, the CUDA code keeps to `Shader::new_unchecked`'s rules.
+    unsafe fn build<B: Dispatch>(&'static self, trust_cuda: bool) -> Result<Shader, Error> {
         let ready = [
             ShaderBinary::Native(self.native),
             ShaderBinary::Wgsl(self.wgsl.clone()),
         ];
         if let Some(binary) = ready.into_iter().find(B::accepts) {
-            return Ok(Shader::new(&self.signature, binary));
+            return Shader::new(&self.signature, binary);
         }
         #[cfg(feature = "compile-nvrtc")]
         {
@@ -68,10 +90,20 @@ impl PortableShader {
             use crate::tools::compile::{compilers::nvrtc::Nvrtc, ShaderCompiler};
             use std::borrow::Cow;
             if B::accepts(&ShaderBinary::Ptx(Ptx(Cow::Borrowed("")))) {
+                if !trust_cuda {
+                    return Err(Error::UncheckedBinary {
+                        shader: self.signature.name,
+                    });
+                }
                 let ptx = Nvrtc::default().compile(&self.cuda)?;
-                return Ok(Shader::new(&self.signature, ShaderBinary::Ptx(ptx)));
+                // SAFETY: `trust_cuda`; NVRTC keeps the code's accesses.
+                return Ok(unsafe {
+                    Shader::new_unchecked(&self.signature, ShaderBinary::Ptx(ptx))
+                });
             }
         }
+        #[cfg(not(feature = "compile-nvrtc"))]
+        let _ = trust_cuda;
         Err(Error::UnsupportedBinary {
             shader: self.signature.name,
         })

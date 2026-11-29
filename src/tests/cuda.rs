@@ -23,7 +23,8 @@ fn device() -> Option<ComputeDevice<CudaBackend>> {
 
 fn shader(builtin: &'static PortableShader) -> Shader {
     let ptx: Ptx = Nvrtc::default().compile(&builtin.cuda).unwrap();
-    Shader::new(&builtin.signature, ShaderBinary::Ptx(ptx))
+    // SAFETY: a builtin's code keeps to its `min_lens` (docs/SHADERS.md).
+    unsafe { Shader::new_unchecked(&builtin.signature, ShaderBinary::Ptx(ptx)) }
 }
 
 fn scale_meta(n: u32, factor: f32) -> [MetaValue; 2] {
@@ -226,4 +227,32 @@ fn a_steady_loop_moves_nothing_on_cuda() {
         CudaBackend::attach(info).unwrap(),
         &shader(&ADD),
     );
+}
+
+// A table of another crate gets CUDA code only through the unsafe variant;
+// a copy of a builtin counts as another table.
+#[test]
+fn only_builtins_give_cuda_code_to_safe_code() {
+    use crate::backend::shader::Signature;
+    let copy: &'static PortableShader = Box::leak(Box::new(PortableShader {
+        signature: Signature {
+            name: ADD.signature.name,
+            meta: ADD.signature.meta,
+            layout: ADD.signature.layout,
+            min_lens: ADD.signature.min_lens,
+            workgroup_size: ADD.signature.workgroup_size,
+        },
+        wgsl: ADD.wgsl.clone(),
+        cuda: ADD.cuda.clone(),
+        native: ADD.native,
+    }));
+    assert!(matches!(
+        copy.shader_for::<CudaBackend>(),
+        Err(crate::Error::UncheckedBinary { shader: "add" })
+    ));
+
+    let Some(_dev) = device() else { return };
+    assert!(ADD.shader_for::<CudaBackend>().is_ok());
+    // SAFETY: the same code as the `add` builtin.
+    assert!(unsafe { copy.shader_for_unchecked::<CudaBackend>() }.is_ok());
 }

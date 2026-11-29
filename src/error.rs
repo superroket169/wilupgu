@@ -60,6 +60,9 @@ pub enum Error {
     },
     /// The shader's binary is of a form the backend doesn't take.
     UnsupportedBinary { shader: &'static str },
+    /// The shader's binary is PTX or cubin, whose code no backend bounds:
+    /// it takes an `unsafe` constructor, where the caller vouches for it.
+    UncheckedBinary { shader: &'static str },
     /// No device of this backend on this machine.
     NoDevice { backend: &'static str },
     /// A workgroup count of 0 in some dimension.
@@ -186,6 +189,10 @@ impl fmt::Display for Error {
             Error::UnsupportedBinary { shader } => {
                 write!(f, "shader `{shader}`: the backend doesn't take this binary")
             }
+            Error::UncheckedBinary { shader } => write!(
+                f,
+                "shader `{shader}`: nothing bounds this binary's code; it takes an unsafe constructor"
+            ),
             Error::NoDevice { backend } => write!(f, "{backend}: no device on this machine"),
             Error::NoWorkgroups { shader } => {
                 write!(f, "shader `{shader}`: a workgroup count of 0")

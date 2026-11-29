@@ -250,7 +250,7 @@ fn add_runs_on_the_cpu_backend() {
         ctx.upload_raw(&mut x, 0, bytemuck::cast_slice(&[1.0f32, 2.0, 3.0]));
         ctx.upload_raw(&mut y, 0, bytemuck::cast_slice(&[10.0f32, 20.0, 30.0]));
     }
-    let add = Shader::new(&ADD.signature, ShaderBinary::Native(ADD.native));
+    let add = Shader::new(&ADD.signature, ShaderBinary::Native(ADD.native)).unwrap();
     let node = ctx.build_node(&add, &[3], Workgroups::linear(1)).unwrap();
     // SAFETY: ADD's layout is (x accumulate, y in), both hold 3 F32s, n = 3,
     // and nothing touches them before `synchronize`.
@@ -278,7 +278,7 @@ fn min_lens_cover_what_native_code_touches() {
         DeviceConfig::default(),
     );
     min_lens_cover_what_code_touches(&dev, |b| {
-        Shader::new(&b.signature, ShaderBinary::Native(b.native))
+        Shader::new(&b.signature, ShaderBinary::Native(b.native)).unwrap()
     });
 }
 

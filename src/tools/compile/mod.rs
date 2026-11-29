@@ -5,7 +5,9 @@
 //!
 //! It knows nothing of a shader's [`Signature`](crate::backend::shader::Signature);
 //! pairing the compiled code with it is the caller's
-//! ([`Shader::new`](crate::backend::shader::Shader::new)).
+//! ([`Shader::new`](crate::backend::shader::Shader::new), or
+//! [`Shader::new_unchecked`](crate::backend::shader::Shader::new_unchecked)
+//! for PTX and cubin).
 
 use crate::error::Error;
 

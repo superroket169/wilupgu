@@ -36,7 +36,7 @@ static SCALE_LIKE: Signature = Signature {
 };
 
 fn scale_like() -> Shader {
-    Shader::new(&SCALE_LIKE, ShaderBinary::Native(Native(scale)))
+    Shader::new(&SCALE_LIKE, ShaderBinary::Native(Native(scale))).unwrap()
 }
 
 fn one_wg() -> Resolvable<Workgroups> {

@@ -45,7 +45,7 @@ static ADD_LIKE: Signature = Signature {
 };
 
 fn add_like() -> Shader {
-    Shader::new(&ADD_LIKE, ShaderBinary::Native(Native(add)))
+    Shader::new(&ADD_LIKE, ShaderBinary::Native(Native(add))).unwrap()
 }
 
 static SCALE_LIKE: Signature = Signature {
@@ -66,7 +66,7 @@ static SCALE_LIKE: Signature = Signature {
 };
 
 fn scale_like() -> Shader {
-    Shader::new(&SCALE_LIKE, ShaderBinary::Native(Native(scale)))
+    Shader::new(&SCALE_LIKE, ShaderBinary::Native(Native(scale))).unwrap()
 }
 
 static NO_CODE: Signature = Signature {
@@ -79,7 +79,7 @@ static NO_CODE: Signature = Signature {
 
 // A binary the CPU backend doesn't take.
 fn no_code() -> Shader {
-    Shader::new(&NO_CODE, ShaderBinary::Wgsl(Wgsl(Cow::Borrowed(""))))
+    Shader::new(&NO_CODE, ShaderBinary::Wgsl(Wgsl(Cow::Borrowed("")))).unwrap()
 }
 
 fn device(pool_bytes: u64) -> ComputeDevice<CpuBackend> {
@@ -910,7 +910,7 @@ static SCALE_UINT: Signature = Signature {
 };
 
 fn scale_uint() -> Shader {
-    Shader::new(&SCALE_UINT, ShaderBinary::Native(Native(scale)))
+    Shader::new(&SCALE_UINT, ShaderBinary::Native(Native(scale))).unwrap()
 }
 
 #[test]

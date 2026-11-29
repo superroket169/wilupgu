@@ -159,6 +159,10 @@ pub trait Dispatch: Storage {
 
     /// True if this backend runs `binary`'s form. Only shaders with such a
     /// binary run on it.
+    ///
+    /// For a binary that [`ShaderBinary::is_checked`] calls checked, every
+    /// access the code makes past its buffers must stay defined (bounded,
+    /// or a panic): safe code builds such shaders with any code.
     fn accepts(binary: &ShaderBinary) -> bool;
 
     /// Builds one node from `shader`, whose binary this backend accepts.

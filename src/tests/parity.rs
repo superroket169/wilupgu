@@ -114,7 +114,7 @@ fn sum_in_two(meta: &[u32], b: &mut [NativeBinding]) {
 }
 
 fn shader(signature: &'static Signature, f: fn(&[u32], &mut [NativeBinding])) -> Shader {
-    Shader::new(signature, ShaderBinary::Native(Native(f)))
+    Shader::new(signature, ShaderBinary::Native(Native(f))).unwrap()
 }
 
 fn devices() -> [ComputeDevice<CpuBackend>; 2] {

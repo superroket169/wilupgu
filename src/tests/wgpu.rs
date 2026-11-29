@@ -54,7 +54,8 @@ fn a_broken_shader_fails_to_build() {
     let broken = Shader::new(
         &ADD.signature,
         ShaderBinary::Wgsl(crate::backend::shader::Wgsl("not wgsl".into())),
-    );
+    )
+    .unwrap();
     assert!(dev
         .node(&broken, &[MetaValue::Uint(3)], Workgroups::linear(1))
         .is_err());
@@ -121,7 +122,8 @@ fn an_f16_shader_names_the_missing_feature() {
         ShaderBinary::Wgsl(crate::backend::shader::Wgsl(
             format!("enable f16;\n{}", ADD.wgsl.0).into(),
         )),
-    );
+    )
+    .unwrap();
     let err = dev
         .node(&f16, &[MetaValue::Uint(3)], Workgroups::linear(1))
         .err()

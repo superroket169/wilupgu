@@ -80,8 +80,8 @@ fn saxpy<B: Dispatch>() -> Result<Shader, Error> {
     ]
     .into_iter()
     .find(B::accepts)
-    .map(|binary| Shader::new(&SAXPY, binary))
     .ok_or(Error::UnsupportedBinary { shader: SAXPY.name })
+    .and_then(|binary| Shader::new(&SAXPY, binary))
 }
 
 fn run<B: Backend + Topology>(x: &[f32], y: &[f32], n: u32, a: f32) -> Result<Vec<f32>, Error> {
