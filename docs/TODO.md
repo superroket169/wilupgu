@@ -13,61 +13,20 @@ land in. New tools are not on the list.
 2. README's top bullets match what has been tested by then.
 3. The post names only what the release has: a naga compiler if it has
    landed, autograd and quantization as planned.
-4. The holes under Soundness are closed, their regression tests pass, and
-   the Miri job passes in CI.
-5. Shader code only its author can vouch for (CUDA, PTX, Cubin) is built
-   through an `unsafe` constructor.
-6. README's soundness warning is gone, and its "Known limits" section
-   matches the code.
-7. A soundness review is asked on users.rust-lang.org first, and the post
+4. The Miri job passes in CI.
+5. A soundness review is asked on users.rust-lang.org first, and the post
    invites people to break the safe API and open issues.
 
 ## Soundness
 
-- **CPU replay follows invalidated pointers.** `CpuCapture` keeps a
-  `*const CpuNode` and slot pointers made from references at capture time.
-  A `&mut` to the node or a buffer between capture and replay
-  (`Node::update_meta`, an upload) invalidates them under Stacked Borrows,
-  and `replay` reads through them. Miri, one test at a time, reports UB
-  in every test that replays on the CPU, all at `cpu.rs:319` (the node) or
-  `cpu.rs:325` (a slot), and nowhere else. Proposed:
-  `Capturable::replay` gets the current node and buffers from the safe
-  layer instead of following recorded pointers; it goes with the id fix
-  below. CUDA keeps device pointers, which Rust's aliasing rules don't
-  cover.
-- **Identity by address.** `replay` finds recorded buffers and nodes by
-  address.
-  - A buffer freed after the recording and reallocated at the same address
-    matches; `check` sees the new length, but the CPU replay slices the
-    recorded one, so a shorter buffer is read and written past its end. The
-    comment in `Scope::replay` that two addresses meet only for empty
-    buffers is wrong.
-  - A node replaced in place (`Node::replace`, or assignment) matches,
-    while a CUDA graph keeps the old kernel, grid and freed meta buffer.
-  - Proposed: each `Tensor` and `Node` gets a unique `u64` id from a device
-    counter, and the recording holds ids. `replace` gives a new id;
-    `update_meta` keeps it. Empty CPU buffers share an address (an empty
-    `Vec` allocates nothing), which ids make moot too. Tests:
-    `replay_rejects_another_tensor_at_a_recorded_address`,
-    `replay_rejects_a_node_replaced_in_place`.
-- **Shader trust.** `Shader::new` is safe, but CUDA code that goes past
-  `min_lens` is UB, so safe code reaches UB. Proposed: safe for WGSL and
-  Native, `unsafe` for CUDA, PTX and Cubin; builtins take that trust on
-  themselves. Open: one `unsafe` constructor for all, or a variant for the
-  trusted formats.
-- **Break-it tests.** Every `// SAFETY:` note rests on assumptions; each
-  gets a test that tries to break it. Patterns to try:
-  - identity by address: free and reallocate, `replace`, assignment;
-  - device-wide state reaching other scopes or threads;
-  - re-entrance: the same API called from inside its own closure;
-  - `mem::swap`, `mem::replace`, `mem::forget`;
-  - drop order on panic.
-
-  A test that has to hit a race isn't run thousands of times hoping for
-  it: the state is set up so it happens every time (the pool for address
-  reuse), `loom` runs a test under every interleaving of its threads (the
-  capture lock in `ComputeDevice::capturing` first), and
-  `SEEDS=N scripts/miri.sh <test>` tries N schedules under Miri.
+- **Break-it tests** live in `src/tests/soundness.rs`; CI runs them under
+  Miri with 16 seeds. A new `// SAFETY:` note gets a test there that tries
+  to break it. A test that has to hit a race sets the state up so it
+  happens every time (the pool for address reuse) instead of running
+  thousands of times.
+- **loom** on the capture lock (`ComputeDevice::capturing`): it runs a test
+  under every interleaving of its threads, where Miri's seeds only sample
+  them.
 
 ## Design
 

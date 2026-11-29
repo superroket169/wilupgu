@@ -8,8 +8,10 @@ were never published to crates.io.
 ### Added
 - CI runs the CPU tests under Miri, with every freed address reused when
   it can be.
-- Regression tests for three soundness holes in capture and replay; they
-  fail until the holes are closed.
+- `src/tests/soundness.rs`: tests that try to break the safe layer's
+  assumptions (a buffer reused at a recorded address, `replace`,
+  `mem::swap`, `mem::forget`, nested scopes, other threads, a panic inside
+  a scope). CI runs them under Miri again with 16 seeds.
 - `rust-version = "1.95"` in `Cargo.toml`, checked in CI with every
   feature on.
 - `WgpuBackend::device` and `WgpuBackend::queue`, and
@@ -39,6 +41,10 @@ were never published to crates.io.
 - `scripts/setup.sh`: on Ubuntu or Debian (Colab included), installs Rust,
   and nvcc and NVRTC where an NVIDIA driver has no toolkit, then runs
   `scripts/tester_script.sh`.
+- `Shader::new_unchecked`, `PortableShader::shader_for_unchecked`,
+  `ShaderBinary::is_checked` and `Error::UncheckedBinary`: see Changed
+  (breaking).
+- `examples/trace.rs`: the trace of a loop of runs.
 
 ### Fixed
 - A run from another scope, nested or on another thread, no longer enters
@@ -51,14 +57,24 @@ were never published to crates.io.
 - The builtins' `min_lens` saturate instead of wrapping, so a length too
   big for `usize` (three workgroup counts, or any product on a 32-bit
   target) fails the check instead of passing a short buffer.
+- Replay finds recorded tensors and nodes by id, not by address. A tensor
+  reallocated at a recorded address, or a node replaced in place, no
+  longer passes as the recorded one: on the CPU a shorter buffer there was
+  read and written past its end, and a CUDA graph kept the replaced node's
+  freed meta buffer. (#9, #10)
+- The CPU replay keeps no pointer that a later `&mut` (an upload,
+  `update_meta`) voids; Miri passes every CPU test.
+- Safe code can no longer run CUDA code past its `min_lens`: PTX and cubin
+  take an `unsafe` constructor. (#11)
 
 ### Changed
 - CUDA loads a module image once and wgpu makes a pipeline once, shared by
   every node of that shader; they used to be made per node.
 - wgpu: a WGSL shader that enables `f16` fails to build on a device
   without `SHADER_F16` with an error that names the feature.
-- README: a warning on the capture/replay soundness holes, a "Known
-  limits" section, and candle, burn and cudarc in "Compared to".
+- README: a "Known limits" section, and candle, burn and cudarc in
+  "Compared to".
+- A replay takes tensors and nodes that moved since the recording.
 
 ### Changed (breaking)
 - `Builtin` is `PortableShader`: other crates' shaders are made with it too.
@@ -66,6 +82,14 @@ were never published to crates.io.
   own trace instead (`DeviceConfig::trace`, see Added). `DeviceConfig` has
   a `trace` field, so building it field by field needs
   `..DeviceConfig::default()`.
+- `Shader::new` returns a `Result`: it fails with `Error::UncheckedBinary`
+  for PTX and cubin, which take the `unsafe` `Shader::new_unchecked`.
+- `PortableShader::shader_for` gives CUDA code only for this crate's
+  builtins; another table takes the `unsafe` `shader_for_unchecked`.
+- Backend contract: `Capturable::replay` may get buffers and nodes that
+  moved since the recording, so a capture depends only on the memory they
+  point to. A backend that takes WGSL, GLSL, SPIR-V or native code keeps
+  every out-of-bounds access defined.
 
 ## 0.10.0 (2026-11-12)
 

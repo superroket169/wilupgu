@@ -30,14 +30,6 @@ hardware, iGPUs included.
 [sequexa-core](https://github.com/superroket169/sequexa-core), a sequential
 model engine, is built on wilupgu.
 
-**Known soundness holes.** `Scope::capture` and `Scope::replay` can reach
-undefined behavior from safe code: a freed buffer or a replaced node at a
-recorded address passes as the recorded one, and on the CPU backend a
-replay after `Node::update_meta` follows a pointer that the `&mut` has
-invalidated. Until they are closed, don't replay a recording after its
-tensors or nodes have been dropped or replaced. Tracked under Soundness in
-[TODO.md](https://github.com/superroket169/wilupgu/blob/main/docs/TODO.md).
-
 ## Example
 
 ```rust
@@ -122,6 +114,8 @@ More in [`examples/`](https://github.com/superroket169/wilupgu/tree/v0.10.0/exam
   `cargo run --example hollow --features cpu,tool-plan`
 - `capture.rs`: a run recorded once and replayed, `x *= 2` three times,
   then again on new contents. `cargo run --example capture --features cpu,tool-plan`
+- `trace.rs`: a device that keeps its trace, and a loop of runs that moves
+  no data and waits once. `cargo run --example trace --features cpu`
 - `parity.rs`: every builtin on every pair of backends that are on and
   have a device here, one line per case.
   `cargo run --example parity --features cpu,wgpu,tool-parity`
@@ -195,10 +189,10 @@ Open work is in
 
 ## Known limits
 
-- **Capture and replay** have the soundness holes described at the top.
-- **Shader trust**: building a node is safe, so wilupgu trusts a shader's
-  code to stay within its `min_lens`. On CUDA, code that goes past it is
-  undefined behavior.
+- **Shader trust**: CUDA code runs with no bounds checks, so it must stay
+  within its `min_lens`. PTX and cubin shaders are built with the `unsafe`
+  `Shader::new_unchecked`; `shader_for` vouches for the builtins only.
+  WGSL and native code are safe to build from any source.
 - **wgpu** is tested on one Intel iGPU (Mesa, Vulkan). Long training runs
   have died there with `Parent device is lost`; the cause is still open.
   CI runs its tests on lavapipe, a CPU Vulkan device.
