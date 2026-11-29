@@ -1,6 +1,6 @@
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::backend::dtype::DataKind;
 use crate::backend::shader::{Native, NativeBinding, Shader, ShaderBinary, Signature, Workgroups};
@@ -15,42 +15,54 @@ static NEXT_OWNER: AtomicU64 = AtomicU64::new(0);
 
 /// A [`CpuBackend`] buffer: host memory, kept as `u32` words so the bytes
 /// the native shaders see are 4-aligned.
+///
+/// The words are reached only through `ptr`, never through a `Vec` or `Box`,
+/// so a `&mut CpuBuffer` doesn't claim them: a capture's copy of `ptr` stays
+/// valid across uploads and moves of the buffer.
 pub struct CpuBuffer {
-    mem: CpuMem,
+    ptr: *mut u32,
+    words: usize,
+    /// True if `ptr` came from `Box::into_raw` and is freed on drop; false
+    /// for a part of a `CpuArea`, which owns its words.
+    owned: bool,
     owner: u64,
 }
 
-enum CpuMem {
-    Owned(Vec<u32>),
-    // A part of a `CpuArea`'s words. Only reachable through the `Carved`
-    // around it, which borrows the area, so the words outlive it.
-    Part { ptr: *mut u32, words: usize },
-}
-
-// SAFETY: an owned buffer is a plain `Vec`. A part is a range of its area that
-// no other buffer covers, read through `&self` and written through `&mut self`
-// only, like the `Vec`.
+// SAFETY: no other buffer covers this one's words. They are read through
+// `&self` and written through `&mut self`, like a `Vec`'s; the copies a
+// capture keeps are followed only in `replay`, whose caller holds the buffer
+// borrowed as it was recorded.
 unsafe impl Send for CpuBuffer {}
 unsafe impl Sync for CpuBuffer {}
 
 impl CpuBuffer {
-    fn bytes(&self) -> &[u8] {
-        match &self.mem {
-            CpuMem::Owned(words) => bytemuck::cast_slice(words),
-            // SAFETY: see `CpuMem::Part`.
-            CpuMem::Part { ptr, words } => unsafe {
-                std::slice::from_raw_parts(ptr.cast::<u8>(), words * 4)
-            },
+    fn owned(words: usize, owner: u64) -> Self {
+        let ptr = Box::into_raw(vec![0u32; words].into_boxed_slice());
+        Self {
+            ptr: ptr.cast::<u32>(),
+            words,
+            owned: true,
+            owner,
         }
     }
 
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: `ptr` holds `words` initialized words while `self` lives.
+        unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), self.words * 4) }
+    }
+
     fn bytes_mut(&mut self) -> &mut [u8] {
-        match &mut self.mem {
-            CpuMem::Owned(words) => bytemuck::cast_slice_mut(words),
-            // SAFETY: see `CpuMem::Part`.
-            CpuMem::Part { ptr, words } => unsafe {
-                std::slice::from_raw_parts_mut(ptr.cast::<u8>(), *words * 4)
-            },
+        // SAFETY: as in `bytes`; `&mut self` means no other reference to them.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr.cast::<u8>(), self.words * 4) }
+    }
+}
+
+impl Drop for CpuBuffer {
+    fn drop(&mut self) {
+        if self.owned {
+            let words = std::ptr::slice_from_raw_parts_mut(self.ptr, self.words);
+            // SAFETY: made by `Box::into_raw` in `owned`, and freed only here.
+            drop(unsafe { Box::from_raw(words) });
         }
     }
 }
@@ -69,8 +81,17 @@ impl Buffer for CpuBuffer {
 pub struct CpuNode {
     signature: &'static Signature,
     code: Native,
-    meta: Vec<u32>,
+    /// Shared with the captures the node is in, like a GPU node's meta
+    /// buffer: a replay sees the current words, wherever the node has moved.
+    meta: Arc<Mutex<Vec<u32>>>,
     workgroups: Workgroups,
+}
+
+impl CpuNode {
+    fn run(code: Native, meta: &Mutex<Vec<u32>>, bindings: &mut [NativeBinding]) {
+        let meta = meta.lock().unwrap_or_else(PoisonError::into_inner);
+        (code.0)(&meta, bindings);
+    }
 }
 
 impl Node for CpuNode {
@@ -137,10 +158,7 @@ impl Storage for CpuBackend {
     type Buffer = CpuBuffer;
 
     fn alloc_raw(&self, bytes: u64) -> Result<CpuBuffer, String> {
-        Ok(CpuBuffer {
-            mem: CpuMem::Owned(vec![0; bytes.div_ceil(4) as usize]),
-            owner: self.owner,
-        })
+        Ok(CpuBuffer::owned(bytes.div_ceil(4) as usize, self.owner))
     }
 
     unsafe fn upload_raw(&self, buf: &mut CpuBuffer, offset: u64, data: &[u8]) {
@@ -202,13 +220,16 @@ impl Dispatch for CpuBackend {
         Ok(CpuNode {
             signature: shader.signature(),
             code,
-            meta: meta.to_vec(),
+            meta: Arc::new(Mutex::new(meta.to_vec())),
             workgroups,
         })
     }
 
     fn update_meta(&self, node: &mut CpuNode, meta: &[u32]) {
-        node.meta.copy_from_slice(meta);
+        node.meta
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .copy_from_slice(meta);
     }
 
     unsafe fn execute_raw(
@@ -228,18 +249,15 @@ impl Dispatch for CpuBackend {
         }
         if let Some(calls) = self.recording.lock().unwrap().as_mut() {
             calls.push(CpuCall {
-                node,
+                code: node.code,
+                meta: Arc::clone(&node.meta),
+                // Copies of each buffer's `ptr`, not pointers taken from a
+                // reference to its bytes, so later borrows don't void them.
                 slots: bindings
-                    .iter_mut()
+                    .iter()
                     .map(|a| match a {
-                        Access::Read(b) => {
-                            let bytes = b.bytes();
-                            CpuSlot::Read(bytes.as_ptr(), bytes.len())
-                        }
-                        Access::Write(b) => {
-                            let bytes = b.bytes_mut();
-                            CpuSlot::Write(bytes.as_mut_ptr(), bytes.len())
-                        }
+                        Access::Read(b) => CpuSlot::Read(b.ptr.cast::<u8>(), b.words * 4),
+                        Access::Write(b) => CpuSlot::Write(b.ptr.cast::<u8>(), b.words * 4),
                     })
                     .collect(),
             });
@@ -252,18 +270,19 @@ impl Dispatch for CpuBackend {
                 Access::Write(b) => NativeBinding::Write(b.bytes_mut()),
             })
             .collect();
-        (node.code.0)(&node.meta, &mut native);
+        CpuNode::run(node.code, &node.meta, &mut native);
         Ok(())
     }
 
     fn synchronize(&self) {}
 }
 
-/// One recorded `execute_raw`. The node by address, so a replay sees its
-/// current meta; each slot by its bytes' address, which is what
-/// `Buffer::address` promises stays put.
+/// One recorded `execute_raw`: the node's code and its shared meta, so a
+/// replay sees the current words; each slot by its buffer's `ptr`, which
+/// stays put for the buffer's life.
 struct CpuCall {
-    node: *const CpuNode,
+    code: Native,
+    meta: Arc<Mutex<Vec<u32>>>,
     slots: Vec<CpuSlot>,
 }
 
@@ -272,14 +291,14 @@ enum CpuSlot {
     Write(*mut u8, usize),
 }
 
-/// A [`CpuBackend`] recording: the recorded calls, by address.
+/// A [`CpuBackend`] recording: the recorded calls.
 pub struct CpuCapture {
     calls: Vec<CpuCall>,
     owner: u64,
 }
 
 // SAFETY: the pointers are only followed in `replay`, whose caller promises
-// that the nodes and buffers live and are left alone until it returns.
+// that the buffers live and are left alone until it returns.
 unsafe impl Send for CpuCall {}
 unsafe impl Sync for CpuCall {}
 
@@ -313,10 +332,9 @@ impl Capturable for CpuBackend {
             return Err("replay: the capture belongs to another device".to_string());
         }
         for call in &capture.calls {
-            // SAFETY: the caller keeps every recorded node and buffer alive and
-            // in place, and the recorded calls followed `execute_raw`'s rules,
+            // SAFETY: the caller keeps every recorded buffer alive and
+            // untouched, and the recorded calls followed `execute_raw`'s rules,
             // so no written slot aliases another.
-            let node = unsafe { &*call.node };
             let mut native: Vec<NativeBinding> = call
                 .slots
                 .iter()
@@ -329,7 +347,7 @@ impl Capturable for CpuBackend {
                     }
                 })
                 .collect();
-            (node.code.0)(&node.meta, &mut native);
+            CpuNode::run(call.code, &call.meta, &mut native);
         }
         Ok(())
     }
@@ -398,12 +416,13 @@ impl Areable for CpuBackend {
             })?;
         // `UnsafeCell<u32>` has the layout of `u32`.
         let base = UnsafeCell::raw_get(area.words.as_ptr());
+        // Only reachable through the `Carved` around it, which borrows the
+        // area, so the words outlive the buffer.
         Ok(Carved::new(CpuBuffer {
             // SAFETY: `start + words <= total`, so the part is inside the area.
-            mem: CpuMem::Part {
-                ptr: unsafe { base.add(start) },
-                words,
-            },
+            ptr: unsafe { base.add(start) },
+            words,
+            owned: false,
             owner: self.owner,
         }))
     }

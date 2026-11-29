@@ -235,9 +235,11 @@ pub trait Capturable: Dispatch {
     ///
     /// # Safety
     /// - Every `execute_raw` safety rule holds for each recorded call.
-    /// - Every recorded buffer still lives at the same address, and the host
-    ///   doesn't touch it until `synchronize` returns.
-    /// - Every recorded node still lives, and hasn't moved since the recording.
+    /// - Every recorded buffer and node is the one recorded, not another one
+    ///   at its address, and still lives; the host doesn't touch the buffers
+    ///   until `synchronize` returns. Either may have moved since the
+    ///   recording, so a capture never depends on a buffer's or node's own
+    ///   address, only on the memory it points to.
     unsafe fn replay(&self, capture: &Self::Capture) -> Result<(), String>;
 
     /// Frees what the backend holds for `capture`.

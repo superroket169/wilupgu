@@ -290,7 +290,6 @@ impl<'scope, 'env, 'd, B: Backend + Topology> Scope<'scope, 'env, 'd, B> {
 
         let recorded = self.recording.borrow().is_some().then(|| RecordedCall {
             node: node.id,
-            node_address: std::ptr::from_ref(node) as usize,
             args: args
                 .iter()
                 // SAFETY: see `bufs`.
@@ -375,9 +374,6 @@ impl<B: Backend + Topology> Drop for SyncOnDrop<'_, B> {
 /// One `execute` queued during `capture`: the node and each slot's tensor, by id.
 struct RecordedCall {
     node: u64,
-    /// TODO: drop once `CpuCapture` no longer keeps a pointer to the node;
-    /// until then a node that moved since the recording isn't taken.
-    node_address: usize,
     args: Vec<RecordedArg>,
 }
 
@@ -494,9 +490,9 @@ impl<'scope, 'env, 'd, B: Backend + Topology + Capturable> Scope<'scope, 'env, '
     /// meta. Doesn't wait for them to finish.
     ///
     /// Every recorded buffer and node must be bound in this scope, in any
-    /// order. A tensor or node put in place of a recorded one (`replace`, or
-    /// a new one at the same address) counts as another; so, for now, does a
-    /// node that has moved since the recording.
+    /// order, and may have moved since the recording. A tensor or node put in
+    /// place of a recorded one (`replace`, or a new one at the same address)
+    /// counts as another.
     /// Every run's checks are made again first, so a fail leaves the buffers
     /// untouched. Also fails for another device's recording, or inside
     /// [`Scope::capture`].
@@ -512,9 +508,7 @@ impl<'scope, 'env, 'd, B: Backend + Topology + Capturable> Scope<'scope, 'env, '
                 .borrow()
                 .iter()
                 // SAFETY: see `nodes`.
-                .position(|&node| {
-                    unsafe { &*node }.id == call.node && node as usize == call.node_address
-                })
+                .position(|&node| unsafe { &*node }.id == call.node)
                 .ok_or(Error::NotBound { what: "node" })?;
 
             // SAFETY: see `nodes`.
@@ -551,9 +545,7 @@ impl<'scope, 'env, 'd, B: Backend + Topology + Capturable> Scope<'scope, 'env, '
 
         // SAFETY: every recorded call passed `check` again against the very
         // buffers and nodes it recorded (by id), bound in this scope; so they
-        // live, and stay untouched by the host until `SyncOnDrop`. A buffer
-        // keeps its address for its whole life, and a node hasn't moved (its
-        // address is checked too).
+        // live, and stay untouched by the host until `SyncOnDrop`.
         unsafe {
             self.dev
                 .raw

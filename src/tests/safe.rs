@@ -432,15 +432,32 @@ fn replay_needs_every_recorded_buffer_and_node_bound() {
     });
     assert!(no_node.is_err());
 
-    // a moved node is another node to the recording
-    let mut moved = Box::new(node);
-    let moved_node = dev.scope(|s| {
-        s.bind(&mut x)?;
-        s.bind_node(&mut moved)?;
-        s.replay(&rec)
-    });
-    assert!(moved_node.is_err());
     assert_eq!(F32::unwrap(x.download()), Some(vec![1.0]), "no replay ran");
+}
+
+#[test]
+fn replay_follows_moved_tensors_and_nodes() {
+    let dev = device(0);
+    let mut x = f32s(&dev, &[1.0]);
+    let mut node = scale_node(&dev, 1, 2.0);
+    let rec = dev
+        .scope(|s| {
+            let (x, n) = (s.bind(&mut x)?, s.bind_node(&mut node)?);
+            s.capture(|| s.execute(n, &[Arg::Write(x)]))
+        })
+        .unwrap();
+
+    let (mut x, mut node) = (Box::new(x), Box::new(node));
+    x.upload(&F32::wrap(vec![3.0])).unwrap();
+    node.update_meta(&[MetaValue::Uint(1), MetaValue::Float(10.0)])
+        .unwrap();
+    dev.scope(|s| {
+        s.bind(&mut x)?;
+        s.bind_node(&mut node)?;
+        s.replay(&rec)
+    })
+    .unwrap();
+    assert_eq!(F32::unwrap(x.download()), Some(vec![30.0]));
 }
 
 #[test]
