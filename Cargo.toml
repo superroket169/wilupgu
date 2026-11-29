@@ -54,6 +54,10 @@ name = "capture"
 required-features = ["cpu", "tool-plan"]
 
 [[example]]
+name = "trace"
+required-features = ["cpu"]
+
+[[example]]
 name = "parity"
 required-features = ["cpu", "tool-parity"]
 
