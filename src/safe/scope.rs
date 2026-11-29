@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::PoisonError;
 
 use crate::backend::dtype::HostData;
-use crate::backend::{Access, Backend, Buffer as _, Capturable, Topology};
+use crate::backend::{Access, Backend, Capturable, Topology};
 use crate::error::Error;
 
 use super::{copy_ranges, rules, ComputeDevice, Event, MetaValue, Node, Tensor};
@@ -115,7 +115,7 @@ pub struct Scope<'scope, 'env: 'scope, 'd: 'env, B: Backend + Topology> {
     /// so it stays valid and unaliased until the scope ends.
     bufs: RefCell<Vec<*mut Tensor<'d, B>>>,
     nodes: RefCell<Vec<*mut Node<'d, B>>>,
-    /// `Some` while `capture` runs: what each `execute` queued, by address.
+    /// `Some` while `capture` runs: what each `execute` queued, by id.
     recording: RefCell<Option<Vec<RecordedCall>>>,
     _brand: Brand<'scope>,
     _env: PhantomData<&'env mut &'env ()>,
@@ -289,15 +289,16 @@ impl<'scope, 'env, 'd, B: Backend + Topology> Scope<'scope, 'env, 'd, B> {
         let bufs = self.bufs.borrow();
 
         let recorded = self.recording.borrow().is_some().then(|| RecordedCall {
-            node: std::ptr::from_ref(node) as usize,
+            node: node.id,
+            node_address: std::ptr::from_ref(node) as usize,
             args: args
                 .iter()
                 // SAFETY: see `bufs`.
                 .map(|arg| {
-                    let address = unsafe { &*bufs[arg.slot().index] }.raw().address();
+                    let id = unsafe { &*bufs[arg.slot().index] }.id;
                     match arg {
-                        Arg::Read(_) => RecordedArg::Read(address),
-                        Arg::Write(_) => RecordedArg::Write(address),
+                        Arg::Read(_) => RecordedArg::Read(id),
+                        Arg::Write(_) => RecordedArg::Write(id),
                     }
                 })
                 .collect(),
@@ -371,9 +372,12 @@ impl<B: Backend + Topology> Drop for SyncOnDrop<'_, B> {
     }
 }
 
-/// One `execute` queued during `capture`: the node and each slot's buffer, by address.
+/// One `execute` queued during `capture`: the node and each slot's tensor, by id.
 struct RecordedCall {
-    node: usize,
+    node: u64,
+    /// TODO: drop once `CpuCapture` no longer keeps a pointer to the node;
+    /// until then a node that moved since the recording isn't taken.
+    node_address: usize,
     args: Vec<RecordedArg>,
 }
 
@@ -490,7 +494,9 @@ impl<'scope, 'env, 'd, B: Backend + Topology + Capturable> Scope<'scope, 'env, '
     /// meta. Doesn't wait for them to finish.
     ///
     /// Every recorded buffer and node must be bound in this scope, in any
-    /// order; a node that has moved since the recording counts as another node.
+    /// order. A tensor or node put in place of a recorded one (`replace`, or
+    /// a new one at the same address) counts as another; so, for now, does a
+    /// node that has moved since the recording.
     /// Every run's checks are made again first, so a fail leaves the buffers
     /// untouched. Also fails for another device's recording, or inside
     /// [`Scope::capture`].
@@ -505,7 +511,10 @@ impl<'scope, 'env, 'd, B: Backend + Topology + Capturable> Scope<'scope, 'env, '
                 .nodes
                 .borrow()
                 .iter()
-                .position(|&node| node as usize == call.node)
+                // SAFETY: see `nodes`.
+                .position(|&node| {
+                    unsafe { &*node }.id == call.node && node as usize == call.node_address
+                })
                 .ok_or(Error::NotBound { what: "node" })?;
 
             // SAFETY: see `nodes`.
@@ -514,18 +523,16 @@ impl<'scope, 'env, 'd, B: Backend + Topology + Capturable> Scope<'scope, 'env, '
                 .args
                 .iter()
                 .map(|arg| {
-                    let (address, write) = match *arg {
-                        RecordedArg::Read(address) => (address, false),
-                        RecordedArg::Write(address) => (address, true),
+                    let (id, write) = match *arg {
+                        RecordedArg::Read(id) => (id, false),
+                        RecordedArg::Write(id) => (id, true),
                     };
-                    // Two bound buffers share an address only if both are empty,
-                    // so a wrong pick here can only make `check` fail.
                     let index = self
                         .bufs
                         .borrow()
                         .iter()
                         // SAFETY: see `bufs`.
-                        .position(|&buf| unsafe { &*buf }.raw().address() == address)
+                        .position(|&buf| unsafe { &*buf }.id == id)
                         .ok_or(Error::NotBound { what: "tensor" })?;
                     let slot = TensorSlot {
                         index,
@@ -542,9 +549,11 @@ impl<'scope, 'env, 'd, B: Backend + Topology + Capturable> Scope<'scope, 'env, '
             self.check(node, &args)?;
         }
 
-        // SAFETY: every recorded call passed `check` again against buffers and
-        // nodes bound in this scope, at the recorded addresses; so they live,
-        // haven't moved, and stay untouched by the host until `SyncOnDrop`.
+        // SAFETY: every recorded call passed `check` again against the very
+        // buffers and nodes it recorded (by id), bound in this scope; so they
+        // live, and stay untouched by the host until `SyncOnDrop`. A buffer
+        // keeps its address for its whole life, and a node hasn't moved (its
+        // address is checked too).
         unsafe {
             self.dev
                 .raw

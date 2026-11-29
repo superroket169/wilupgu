@@ -10,6 +10,7 @@ use crate::backend::pool::BufferPool;
 use crate::backend::shader::{BindingRole, MetaType, Shader, Signature, Workgroups};
 use crate::backend::{Area as _, Areable, Backend, Carved, Node as _, Topology, COPY_ALIGN};
 use crate::error::Error;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 
 pub(crate) mod rules;
@@ -17,6 +18,15 @@ mod scope;
 pub(crate) mod trace;
 pub use scope::{Arg, NodeSlot, Recording, Scope, TensorSlot};
 pub use trace::{Counts, Event, Events, Trace};
+
+/// Gives every [`Tensor`] and [`Node`] its id: unique in the process, never
+/// reused, so a recording can tell its tensors and nodes from others at the
+/// same address.
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+fn next_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 /// How a [`ComputeDevice`] is set up.
 #[derive(Debug, Clone, Default)]
@@ -141,6 +151,7 @@ impl<B: Backend + Topology> ComputeDevice<B> {
             },
         };
         Ok(Tensor {
+            id: next_id(),
             mem: TensorMem::Alloc(Some(raw)),
             kind,
             len,
@@ -179,6 +190,7 @@ impl<B: Backend + Topology> ComputeDevice<B> {
 
         let words = meta_words(signature, meta)?;
         Ok(Node {
+            id: next_id(),
             raw: self
                 .raw
                 .build_node(shader, &words, workgroups)
@@ -222,6 +234,8 @@ fn meta_words(shader: &Signature, meta: &[MetaValue]) -> Result<Vec<u32>, Error>
 /// of its elements and their count, and borrows its device, or the area it
 /// was cut out of. Dropping it gives an allocated buffer to the pool.
 pub struct Tensor<'d, B: Backend + Topology> {
+    /// Moves with the buffer: `replace` and `mem::swap` take it along.
+    id: u64,
     mem: TensorMem<'d, B>,
     kind: DataKind,
     len: usize,
@@ -538,6 +552,7 @@ impl<B: Backend + Topology + Areable> DeviceArea<'_, B> {
             .carve(self.raw(), buffer_bytes(kind, len))
             .map_err(Error::Backend)?;
         Ok(Tensor {
+            id: next_id(),
             mem: TensorMem::Carved(carved),
             kind,
             len,
@@ -557,6 +572,9 @@ impl<B: Backend + Topology + Areable> Drop for DeviceArea<'_, B> {
 /// One dispatch of a shader, built by [`ComputeDevice::node`]: the raw node
 /// and the elements each slot needs for its current meta.
 pub struct Node<'d, B: Backend + Topology> {
+    /// Moves with the raw node: `replace` and `mem::swap` take it along;
+    /// `update_meta` keeps it.
+    id: u64,
     raw: B::Node,
     /// The shader's `min_lens` for the current meta, per slot.
     lens: Vec<usize>,
