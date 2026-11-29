@@ -35,7 +35,9 @@ planned).
   - `builtins/` (`tool-builtins`, default): `PortableShader`, the
     exported `shader_table!` macro, and the builtin shader table made with it;
     `codes/{wgsl,native,cuda}/` has one file per shader per format.
-    Directory names mirror `PortableShader` fields.
+    Directory names mirror `PortableShader` fields. `shader_for` gives CUDA
+    code only for a shader of this crate's table (`ALL`); any other table
+    takes the `unsafe` `shader_for_unchecked`.
   - `plan/` (`tool-plan`, always built for tests): `deferred` (`Resolvable`,
     `Relation`, `Dynamic`), `id`, `tensor` (`TensorSpec`, `HollowTensor`,
     `AnyTensor`), `node` (`NodeSpec`), `call` (`CallSpec`, `Call`), `run`
