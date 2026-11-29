@@ -59,6 +59,11 @@ jobs:
       - run: cargo miri setup
       - run: cargo miri nextest run --features cpu --no-fail-fast
       - run: cargo miri test --features cpu --doc
+      # The break-it tests again, under 16 thread schedules and allocator
+      # choices. Locally: SEEDS=16 scripts/miri.sh soundness::
+      - run: "cargo miri test --features cpu --lib -- soundness::"
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation -Zmiri-address-reuse-rate=1.0 -Zmiri-many-seeds=0..16
 
   # No GPU on the runner: Mesa's lavapipe is a Vulkan device on the CPU.
   wgpu:
