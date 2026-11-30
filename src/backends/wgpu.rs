@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU64;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Mutex, MutexGuard, OnceLock};
 
 use crate::backend::dtype::DataKind;
 use crate::backend::shader::{BindingRole, Shader, ShaderBinary, Signature, Workgroups};
@@ -115,19 +115,40 @@ impl DeviceInfo for WgpuInfo {
     }
 }
 
-// Commands recorded but not submitted yet.
+// The most compute passes begun between two waits for the device. wgpu-core
+// records each pass in two command buffers (the pass, and the barriers in
+// front of it), and Mesa's Intel driver on Gen9 to Gen12 gives each command
+// buffer a 64 KiB block of a 1 GiB binding table pool, back only once its
+// submit is done: 8192 passes, then the device is lost. Half of that, to
+// leave room for other drivers' limits we haven't measured.
+const MAX_PASSES: u32 = 4096;
+
+// Past this many passes between two waits, a warning: runs are split into
+// passes by the copies and clears between them, which is slow.
+const WARN_PASSES: u32 = 1024;
+
+// Commands recorded but not submitted yet. Back-to-back runs share one
+// compute pass; a copy, a clear or a submit ends it.
 #[derive(Default)]
 struct Pending {
+    // Declared before `encoder`, so it drops first: it locks the encoder.
+    pass: Option<wgpu::ComputePass<'static>>,
     encoder: Option<wgpu::CommandEncoder>,
-    commands: u32,
+    // Passes begun since the last wait, submitted or not: each holds driver
+    // resources until the device is done with it.
+    passes: u32,
+}
+
+impl Pending {
+    // The encoder, with no pass open, for a copy or a clear.
+    fn encoder(&mut self, device: &wgpu::Device) -> &mut wgpu::CommandEncoder {
+        self.pass = None;
+        self.encoder
+            .get_or_insert_with(|| device.create_command_encoder(&Default::default()))
+    }
 }
 
 pub struct WgpuBackend {
-    // Submit after this many queued runs, copies and clears; 0 submits only
-    // at `synchronize`, downloads, uploads and `update_meta`. 1 when opened.
-    // TODO: one compute pass with several dispatches dies with `Parent
-    // device is lost` on some runs; above 1 is for finding out why.
-    pub submit_every: AtomicU8,
     info: WgpuInfo,
     owner: u64,
     device: wgpu::Device,
@@ -160,7 +181,6 @@ impl WgpuBackend {
 
     fn open(info: WgpuInfo, device: wgpu::Device, queue: wgpu::Queue) -> Self {
         Self {
-            submit_every: AtomicU8::new(1),
             info,
             owner: NEXT_OWNER.fetch_add(1, Ordering::Relaxed),
             limits: device.limits(),
@@ -191,28 +211,55 @@ impl WgpuBackend {
         }
     }
 
-    // Records one command, then submits if `submit_every` is reached.
-    fn record(&self, command: impl FnOnce(&mut wgpu::CommandEncoder)) {
-        let mut pending = self.pending.lock().unwrap();
-        let encoder = pending
-            .encoder
-            .get_or_insert_with(|| self.device.create_command_encoder(&Default::default()));
-        command(encoder);
-        pending.commands += 1;
-        let every = self.submit_every.load(Ordering::Relaxed);
-        if every != 0 && pending.commands >= u32::from(every) {
-            self.submit(&mut pending);
+    // The open compute pass, or a new one. At `MAX_PASSES` since the last
+    // wait, it submits and waits first, which gives every pass's driver
+    // resources back.
+    fn pass<'p>(&self, pending: &'p mut Pending) -> &'p mut wgpu::ComputePass<'static> {
+        if pending.pass.is_none() {
+            if pending.passes >= MAX_PASSES {
+                self.submit(pending);
+                self.poll(wgpu::PollType::wait_indefinitely());
+                pending.passes = 0;
+            }
+            pending.passes += 1;
+            if pending.passes == WARN_PASSES {
+                log::warn!(
+                    "wgpu: {WARN_PASSES} compute passes since the last wait: copies or clears \
+                     between runs split them, which is slow, and at {MAX_PASSES} the backend waits \
+                     for the device"
+                );
+            }
+            let encoder = pending
+                .encoder
+                .get_or_insert_with(|| self.device.create_command_encoder(&Default::default()));
+            pending.pass = Some(
+                encoder
+                    .begin_compute_pass(&Default::default())
+                    .forget_lifetime(),
+            );
         }
+        pending.pass.as_mut().expect("set above")
     }
 
     // Callers hold the lock across the submit and what must follow it, so
     // no other thread's command lands in between.
     fn submit(&self, pending: &mut Pending) {
+        pending.pass = None;
         if let Some(encoder) = pending.encoder.take() {
             self.queue.submit(Some(encoder.finish()));
             self.poll(wgpu::PollType::Poll);
         }
-        pending.commands = 0;
+    }
+
+    // Waits for everything submitted so far, then forgets the passes that
+    // were begun before the wait; passes other threads begin meanwhile stay
+    // counted.
+    fn wait(&self, pending: MutexGuard<'_, Pending>) {
+        let done = pending.passes;
+        drop(pending);
+        self.poll(wgpu::PollType::wait_indefinitely());
+        let mut pending = self.pending.lock().unwrap();
+        pending.passes = pending.passes.saturating_sub(done);
     }
 
     // For the contract's methods that can't fail: a poll error means the
@@ -304,20 +351,17 @@ impl Storage for WgpuBackend {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        {
-            let mut pending = self.pending.lock().unwrap();
-            let encoder = pending
-                .encoder
-                .get_or_insert_with(|| self.device.create_command_encoder(&Default::default()));
-            encoder.copy_buffer_to_buffer(&buf.buf, offset, &staging, 0, bytes);
-            self.submit(&mut pending);
-        }
+        let mut pending = self.pending.lock().unwrap();
+        pending
+            .encoder(&self.device)
+            .copy_buffer_to_buffer(&buf.buf, offset, &staging, 0, bytes);
+        self.submit(&mut pending);
         let slice = staging.slice(..);
         let (tx, rx) = mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |mapped| {
             let _ = tx.send(mapped);
         });
-        self.poll(wgpu::PollType::wait_indefinitely());
+        self.wait(pending);
         match rx.recv() {
             Ok(Ok(())) => {}
             Ok(Err(e)) => panic!("wgpu: download: {e}"),
@@ -342,16 +386,20 @@ impl Storage for WgpuBackend {
         self.check_owner(src.owner, "copy_raw: the source")?;
         self.check_owner(dst.owner, "copy_raw: the destination")?;
         if bytes > 0 {
-            self.record(|encoder| {
-                encoder.copy_buffer_to_buffer(&src.buf, src_offset, &dst.buf, dst_offset, bytes);
-            });
+            let mut pending = self.pending.lock().unwrap();
+            pending
+                .encoder(&self.device)
+                .copy_buffer_to_buffer(&src.buf, src_offset, &dst.buf, dst_offset, bytes);
         }
         Ok(())
     }
 
     unsafe fn clear_raw(&self, buf: &mut WgpuBuffer) -> Result<(), String> {
         self.check_owner(buf.owner, "clear_raw: the buffer")?;
-        self.record(|encoder| encoder.clear_buffer(&buf.buf, 0, None));
+        let mut pending = self.pending.lock().unwrap();
+        pending
+            .encoder(&self.device)
+            .clear_buffer(&buf.buf, 0, None);
         Ok(())
     }
 }
@@ -562,22 +610,18 @@ impl Dispatch for WgpuBackend {
             entries: &entries,
         });
         let wg = node.workgroups;
-        // One compute pass per dispatch.
-        self.record(|encoder| {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&node.pipeline);
-            pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(wg.x, wg.y, wg.z);
-        });
+        let mut pending = self.pending.lock().unwrap();
+        let pass = self.pass(&mut pending);
+        pass.set_pipeline(&node.pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(wg.x, wg.y, wg.z);
         Ok(())
     }
 
     fn synchronize(&self) {
-        {
-            let mut pending = self.pending.lock().unwrap();
-            self.submit(&mut pending);
-        }
-        self.poll(wgpu::PollType::wait_indefinitely());
+        let mut pending = self.pending.lock().unwrap();
+        self.submit(&mut pending);
+        self.wait(pending);
     }
 }
 

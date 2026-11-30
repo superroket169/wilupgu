@@ -15,6 +15,8 @@ include = ["src/**", "Cargo.toml", "licenses/*", "docs/README.md"]
 wgpu = { version = "30", optional = true, features = ["glsl", "spirv"] }
 bytemuck = { version = "1.15", features = ["derive", "extern_crate_alloc"] }
 pollster = { version = "0.3", optional = true }
+# wgpu warns through it when compute passes pile up; wgpu uses it already.
+log = { version = "0.4", optional = true }
 # parses WGSL in the shader standards tests
 naga = { version = "30", optional = true, features = ["wgsl-in"] }
 half = { version = "2", features = ["bytemuck"] }
@@ -29,7 +31,7 @@ tool-plan = []
 tool-parity = []
 tool-compile = []
 compile-nvrtc = ["tool-compile", "dep:cudarc"]
-wgpu = ["dep:wgpu", "dep:pollster", "dep:naga"]
+wgpu = ["dep:wgpu", "dep:pollster", "dep:naga", "dep:log"]
 cpu = []
 cuda = ["dep:cudarc", "cudarc/driver"]
 

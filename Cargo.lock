@@ -1136,6 +1136,7 @@ dependencies = [
  "bytemuck",
  "cudarc",
  "half",
+ "log",
  "naga",
  "pollster",
  "wgpu",
