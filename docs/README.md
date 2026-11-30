@@ -18,10 +18,12 @@ Borrow-checked GPU dispatch for Rust, with optional tools on top.
 
 A `Tensor` here is a flat, typed device buffer; there is no shape system.
 
-The checks stop at the shader's code. Building a node from a shader is
-safe, so wilupgu trusts the code to stay within the `min_lens` the shader
-declares; code that goes past it is a bug in the shader, and on CUDA it is
-undefined behavior. The builtins follow the standards in
+The checks stop at the shader's code, which must stay within the
+`min_lens` the shader declares. WGSL and native code that goes past it
+gives wrong results, nothing worse, so those shaders are built in safe
+code. CUDA code runs unchecked, so a PTX or cubin shader takes the `unsafe`
+`Shader::new_unchecked`, and `shader_for` vouches only for the builtins,
+which follow the standards in
 [SHADERS.md](https://github.com/superroket169/wilupgu/blob/v0.10.0/docs/SHADERS.md).
 
 **Status: early.** Tested on CPU, an Intel iGPU (wgpu, Vulkan) and two
