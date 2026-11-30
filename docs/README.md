@@ -193,9 +193,8 @@ Open work is in
   within its `min_lens`. PTX and cubin shaders are built with the `unsafe`
   `Shader::new_unchecked`; `shader_for` vouches for the builtins only.
   WGSL and native code are safe to build from any source.
-- **wgpu** is tested on one Intel iGPU (Mesa, Vulkan). Long training runs
-  have died there with `Parent device is lost`; the cause is still open.
-  CI runs its tests on lavapipe, a CPU Vulkan device.
+- **wgpu** is tested on one Intel iGPU (Mesa, Vulkan). CI runs its tests
+  on lavapipe, a CPU Vulkan device.
 - **CUDA** is tested on two NVIDIA GPUs, one a Tesla T4 on Colab, CUDA
   13.0 only. CI builds it but has no device to run its tests.
 - **Builtins** are F32 only, though `DataKind` has F16, BF16, Int8 and

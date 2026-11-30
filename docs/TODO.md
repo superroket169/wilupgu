@@ -79,25 +79,14 @@ for that is still to write.
   (`CUDARC_CUDA_VERSION=13000 cargo test --features cpu,cuda,compile-nvrtc cuda`)
   skip without a device and NVRTC.
 - **wgpu backend**: tested on an Intel iGPU (Mesa, Vulkan) only.
-  - `Parent device is lost`: many nodes in one compute pass and one submit
-    died with it in training runs, not in inference. A missing barrier, or
-    a submit long enough for the driver's GPU timeout? `submit_every` (1
-    by default; one compute pass per dispatch) is the knob to find out: a
-    test with N independent dispatches in one submit tells the two apart.
-    More likely it is how long one submit runs on the GPU (Windows TDR is
-    about 2 s; i915/xe have their own hang check), not the dispatch count,
-    so a fixed `submit_every` may not be the right knob: split submits by
-    measured time (submit to done, or timestamp queries), and split a
-    single dispatch that is too long by itself. Check how cubecl's wgpu
-    runtime caps the tasks per submit. Lavapipe in CI doesn't show TDR: a
-    rented cloud GPU, or volunteers running `scripts/tester_script`.
-  - `submit_every` is a `pub` field (`AtomicU8`); it wants a setter or a
-    `DeviceConfig` entry once the knob above is settled (#12).
-  - A bind group is made per dispatch. Cheap next to the pipeline, which
-    is made once per shader. A cache waits for a measurement that shows
-    it matters: a bind group keeps its buffers alive, so a cached one would
-    hold a dropped tensor's memory until its node drops or runs on other
-    buffers.
+  - One submit ran 13.6 s of matmuls on Mesa without a reset; Windows'
+    GPU timeout (TDR, about 2 s) is untested.
+  - Recording a run takes about 0.1 ms on the HD 620 (100,000 adds of 256
+    elements: 11 s recording, 4.3 s on the GPU; `scripts/submit_probe.sh`).
+    The bind group made per run is the first suspect; measure it before
+    caching one: a bind group keeps its buffers alive, so a cached one
+    would hold a dropped tensor's memory until its node drops or runs on
+    other buffers.
   - Fixed binding model: every slot is a whole storage buffer at offset 0;
     no uniforms, textures, push constants or indirect dispatch, and the API
     blocks through `pollster`. Fine for compute kernels, listed for later.
@@ -121,14 +110,6 @@ for that is still to write.
   device is gone, and the backend panics with the driver's message.
 - **`Areable::reserve`** returns no `Result`, so a backend out of memory
   can only panic.
-
-## Checks
-
-- A wait hidden inside a backend's `execute_raw` doesn't show in the trace
-  (`a_steady_loop_moves_nothing_on_*` sees what the safe layer asks). Run
-  that loop once under `nsys profile` on Colab: the timeline shows any
-  `cuStreamSynchronize` or `cuMemcpy` between the launches. Reading the
-  code finds none today.
 
 ## Parked
 

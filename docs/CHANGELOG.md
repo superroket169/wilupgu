@@ -66,6 +66,10 @@ were never published to crates.io.
   `update_meta`) voids; Miri passes every CPU test.
 - Safe code can no longer run CUDA code past its `min_lens`: PTX and cubin
   take an `unsafe` constructor. (#11)
+- wgpu: more than 8192 compute passes without a wait no longer lose the
+  device (`Parent device is lost`) on Mesa's Intel driver, whose binding
+  table pool runs out there. Back-to-back runs share one pass, and past
+  4096 passes since the last wait the backend waits on its own. (#12)
 
 ### Changed
 - CUDA loads a module image once and wgpu makes a pipeline once, shared by
@@ -75,6 +79,10 @@ were never published to crates.io.
 - README: a "Known limits" section, and candle, burn and cudarc in
   "Compared to".
 - A replay takes tensors and nodes that moved since the recording.
+- wgpu: back-to-back runs share one compute pass, and runs are submitted
+  at the next wait, download, upload or `update_meta`. On an Intel HD 620,
+  4000 small runs take 0.2 s on the GPU instead of 2.8 s. A log warning
+  (the `log` crate) says when 1024 passes pile up between two waits.
 
 ### Changed (breaking)
 - `Builtin` is `PortableShader`: other crates' shaders are made with it too.
@@ -86,6 +94,7 @@ were never published to crates.io.
   for PTX and cubin, which take the `unsafe` `Shader::new_unchecked`.
 - `PortableShader::shader_for` gives CUDA code only for this crate's
   builtins; another table takes the `unsafe` `shader_for_unchecked`.
+- `WgpuBackend::submit_every` is gone; the backend decides when to submit.
 - Backend contract: `Capturable::replay` may get buffers and nodes that
   moved since the recording, so a capture depends only on the memory they
   point to. A backend that takes WGSL, GLSL, SPIR-V or native code keeps
