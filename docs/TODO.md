@@ -13,8 +13,7 @@ land in. New tools are not on the list.
 2. README's top bullets match what has been tested by then.
 3. The post names only what the release has: a naga compiler if it has
    landed, autograd and quantization as planned.
-4. The Miri job passes in CI.
-5. A soundness review is asked on users.rust-lang.org first, and the post
+4. A soundness review is asked on users.rust-lang.org first, and the post
    invites people to break the safe API and open issues.
 
 ## Soundness
