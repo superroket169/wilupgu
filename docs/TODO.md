@@ -23,9 +23,8 @@ land in. New tools are not on the list.
   to break it. A test that has to hit a race sets the state up so it
   happens every time (the pool for address reuse) instead of running
   thousands of times.
-- **loom** on the capture lock (`ComputeDevice::capturing`): it runs a test
-  under every interleaving of its threads, where Miri's seeds only sample
-  them.
+- **loom** on the capture lock:
+  [#15](https://github.com/superroket169/wilupgu/issues/15).
 
 ## Design
 
@@ -78,14 +77,10 @@ for that is still to write.
   (`CUDARC_CUDA_VERSION=13000 cargo test --features cpu,cuda,compile-nvrtc cuda`)
   skip without a device and NVRTC.
 - **wgpu backend**: tested on an Intel iGPU (Mesa, Vulkan) only.
-  - One submit ran 13.6 s of matmuls on Mesa without a reset; Windows'
-    GPU timeout (TDR, about 2 s) is untested.
-  - Recording a run takes about 0.1 ms on the HD 620 (100,000 adds of 256
-    elements: 11 s recording, 4.3 s on the GPU; `scripts/submit_probe.sh`).
-    The bind group made per run is the first suspect; measure it before
-    caching one: a bind group keeps its buffers alive, so a cached one
-    would hold a dropped tensor's memory until its node drops or runs on
-    other buffers.
+  - Windows' GPU timeout (TDR) is untested:
+    [#14](https://github.com/superroket169/wilupgu/issues/14).
+  - Recording a run takes about 0.1 ms on the HD 620:
+    [#13](https://github.com/superroket169/wilupgu/issues/13).
   - Fixed binding model: every slot is a whole storage buffer at offset 0;
     no uniforms, textures, push constants or indirect dispatch, and the API
     blocks through `pollster`. Fine for compute kernels, listed for later.
