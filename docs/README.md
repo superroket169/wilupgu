@@ -26,7 +26,7 @@ gives wrong results, nothing worse, so those shaders are built in safe
 code. CUDA code runs unchecked, so a PTX or cubin shader takes the `unsafe`
 `Shader::new_unchecked`, and `shader_for` vouches only for the builtins,
 which follow the standards in
-[SHADERS.md](https://github.com/superroket169/wilupgu/blob/v0.10.0/docs/SHADERS.md).
+[SHADERS.md](https://github.com/superroket169/wilupgu/blob/v0.11.0/docs/SHADERS.md).
 
 **Status: early.** Tested on CPU, an Intel iGPU (wgpu, Vulkan) and two
 NVIDIA GPUs (CUDA 13.0).
@@ -102,10 +102,10 @@ dev.scope(|s| {
 
 ```toml
 [dependencies]
-wilupgu = { version = "0.10", features = ["cpu"] }
+wilupgu = { version = "0.11", features = ["cpu"] }
 ```
 
-More in [`examples/`](https://github.com/superroket169/wilupgu/tree/v0.10.0/examples):
+More in [`examples/`](https://github.com/superroket169/wilupgu/tree/v0.11.0/examples):
 
 - `add.rs`: the code above, generic over the backend; it also runs on wgpu
   when that feature is on. `cargo run --example add --features cpu`
@@ -177,7 +177,7 @@ In it:
 - **17 builtin shaders** (`tool-builtins` feature, on by default), each with
   WGSL, native and CUDA code, and the `min_lens` every shader declares. The
   catalog is
-  [SHADERS.md](https://github.com/superroket169/wilupgu/blob/v0.10.0/docs/SHADERS.md).
+  [SHADERS.md](https://github.com/superroket169/wilupgu/blob/v0.11.0/docs/SHADERS.md).
 
 Not in it yet:
 
@@ -277,7 +277,7 @@ takes (native code for the CPU backend). `min_lens` tells, from the meta and
 the workgroup count, how many elements each slot needs; the safe layer
 rejects a shorter buffer, so the code must never go past it. The
 builtins follow the standards in
-[SHADERS.md](https://github.com/superroket169/wilupgu/blob/v0.10.0/docs/SHADERS.md);
+[SHADERS.md](https://github.com/superroket169/wilupgu/blob/v0.11.0/docs/SHADERS.md);
 a shader of your own should too.
 
 ## Writing a backend
@@ -300,8 +300,8 @@ with its current meta.
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](https://github.com/superroket169/wilupgu/blob/v0.10.0/licenses/LICENSE-APACHE) or
-[MIT license](https://github.com/superroket169/wilupgu/blob/v0.10.0/licenses/LICENSE-MIT) at your option.
+Licensed under either of [Apache License, Version 2.0](https://github.com/superroket169/wilupgu/blob/v0.11.0/licenses/LICENSE-APACHE) or
+[MIT license](https://github.com/superroket169/wilupgu/blob/v0.11.0/licenses/LICENSE-MIT) at your option.
 
 Unless you explicitly state otherwise, any contribution intentionally
 submitted for inclusion in this work by you, as defined in the Apache-2.0

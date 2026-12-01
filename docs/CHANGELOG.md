@@ -3,7 +3,7 @@
 What each release changed. Versions before 0.4.3 were git tags only and
 were never published to crates.io.
 
-## (unreleased)
+## 0.11.0 (2026-12-01)
 
 ### Added
 - CI runs the CPU tests under Miri, with every freed address reused when
