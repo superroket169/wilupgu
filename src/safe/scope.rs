@@ -420,7 +420,9 @@ impl<B: Backend + Topology + Capturable> Drop for EndCaptureOnDrop<'_, B> {
     fn drop(&mut self) {
         if self.armed {
             self.recording.borrow_mut().take();
-            if let Ok(raw) = self.dev.raw.end_capture() {
+            // SAFETY: the recording `capture` began; the device is still
+            // marked as capturing for this scope.
+            if let Ok(raw) = unsafe { self.dev.raw.end_capture() } {
                 self.dev.raw.release_capture(raw);
             }
             self.dev.end_capturing();
@@ -455,7 +457,10 @@ impl<'scope, 'env, 'd, B: Backend + Topology + Capturable> Scope<'scope, 'env, '
             }
             // After `begin_capture`, which panics if the backend is already
             // recording, so a panic there leaves the device free.
-            self.dev.raw.begin_capture();
+            // SAFETY: under the `capturing` write lock, and `execute` runs only
+            // under its read lock, so every run until `end_capture` is this
+            // scope's, recorded in `self.recording` too.
+            unsafe { self.dev.raw.begin_capture() };
             *capturing = Some(self.id);
         }
         *self.recording.borrow_mut() = Some(Vec::new());
@@ -475,7 +480,8 @@ impl<'scope, 'env, 'd, B: Backend + Topology + Capturable> Scope<'scope, 'env, '
 
         // Ended before the device is free again, so no run of another scope
         // reaches this recording.
-        let raw = self.dev.raw.end_capture();
+        // SAFETY: the recording begun above.
+        let raw = unsafe { self.dev.raw.end_capture() };
         self.dev.end_capturing();
         let recording = Recording {
             raw: Some(raw.map_err(Error::Backend)?),

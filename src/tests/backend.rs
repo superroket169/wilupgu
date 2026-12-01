@@ -179,7 +179,7 @@ fn capture_records_instead_of_running_and_replay_runs_in_order() {
         .build_node(&copy_shader(), &[], Workgroups::linear(1))
         .unwrap();
 
-    ctx.begin_capture();
+    unsafe { ctx.begin_capture() };
     // SAFETY: slots follow each layout, every buffer holds one F32, and
     // nodes and buffers stay put and untouched past the replay's `synchronize`.
     unsafe {
@@ -188,7 +188,7 @@ fn capture_records_instead_of_running_and_replay_runs_in_order() {
         ctx.execute_raw(&copy, &mut [Access::Read(&x), Access::Write(&mut y)])
             .unwrap();
     }
-    let capture = ctx.end_capture().unwrap();
+    let capture = unsafe { ctx.end_capture() }.unwrap();
     assert_eq!(
         read_back(&ctx, &y, 1),
         vec![0.0],
@@ -210,13 +210,13 @@ fn replay_sees_update_meta() {
         .build_node(&meta_shader(), &[1], Workgroups::linear(1))
         .unwrap();
 
-    ctx.begin_capture();
+    unsafe { ctx.begin_capture() };
     // SAFETY: one Output slot, one F32; node and buffer stay put.
     unsafe {
         ctx.execute_raw(&node, &mut [Access::Write(&mut x)])
             .unwrap()
     };
-    let capture = ctx.end_capture().unwrap();
+    let capture = unsafe { ctx.end_capture() }.unwrap();
 
     for n in [2, 3] {
         ctx.update_meta(&mut node, &[n]);
@@ -229,15 +229,28 @@ fn replay_sees_update_meta() {
 
 #[test]
 fn end_capture_without_begin_fails() {
-    assert!(cpu().end_capture().is_err());
+    assert!(unsafe { cpu().end_capture() }.is_err());
 }
 
 #[test]
 #[should_panic(expected = "already recording")]
 fn begin_capture_twice_panics() {
     let ctx = cpu();
-    ctx.begin_capture();
-    ctx.begin_capture();
+    unsafe { ctx.begin_capture() };
+    unsafe { ctx.begin_capture() };
+}
+
+// The panic of a second `begin_capture` doesn't poison the recording lock,
+// so the open recording still ends.
+#[test]
+fn begin_capture_twice_leaves_the_recording_usable() {
+    let ctx = cpu();
+    unsafe { ctx.begin_capture() };
+    let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        ctx.begin_capture()
+    }));
+    assert!(second.is_err());
+    assert!(unsafe { ctx.end_capture() }.is_ok());
 }
 
 #[test]
@@ -248,12 +261,12 @@ fn capture_rejects_another_devices_buffer() {
     let node = ours
         .build_node(&copy_shader(), &[], Workgroups::linear(1))
         .unwrap();
-    ours.begin_capture();
+    unsafe { ours.begin_capture() };
     // SAFETY: the call must fail before recording anything.
     let result =
         unsafe { ours.execute_raw(&node, &mut [Access::Read(&src), Access::Write(&mut dst)]) };
     assert!(result.is_err());
-    let capture = ours.end_capture().unwrap();
+    let capture = unsafe { ours.end_capture() }.unwrap();
     // SAFETY: nothing was recorded, so the replay touches nothing.
     unsafe { ours.replay(&capture).unwrap() };
     assert_eq!(
@@ -266,8 +279,8 @@ fn capture_rejects_another_devices_buffer() {
 #[test]
 fn replay_rejects_another_devices_capture() {
     let (ours, theirs) = (cpu(), cpu());
-    theirs.begin_capture();
-    let capture = theirs.end_capture().unwrap();
+    unsafe { theirs.begin_capture() };
+    let capture = unsafe { theirs.end_capture() }.unwrap();
     // SAFETY: the call must fail before running anything.
     assert!(unsafe { ours.replay(&capture) }.is_err());
 }

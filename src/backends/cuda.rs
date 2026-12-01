@@ -458,7 +458,7 @@ unsafe impl Sync for CudaCapture {}
 impl Capturable for CudaBackend {
     type Capture = CudaCapture;
 
-    fn begin_capture(&self) {
+    unsafe fn begin_capture(&self) {
         assert!(
             !self.capturing.swap(true, Ordering::Relaxed),
             "begin_capture: this device is already recording"
@@ -471,7 +471,7 @@ impl Capturable for CudaBackend {
         }
     }
 
-    fn end_capture(&self) -> Result<CudaCapture, String> {
+    unsafe fn end_capture(&self) -> Result<CudaCapture, String> {
         if !self.capturing.swap(false, Ordering::Relaxed) {
             return Err("end_capture: this device isn't recording".to_string());
         }

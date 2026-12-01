@@ -252,7 +252,11 @@ impl Dispatch for CpuBackend {
                 node.signature.name
             ));
         }
-        if let Some(calls) = self.recording.lock().unwrap().as_mut() {
+        let mut recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(calls) = recording.as_mut() {
             calls.push(CpuCall {
                 code: node.code,
                 meta: Arc::clone(&node.meta),
@@ -268,6 +272,7 @@ impl Dispatch for CpuBackend {
             });
             return Ok(());
         }
+        drop(recording);
         let mut native: Vec<NativeBinding> = bindings
             .iter_mut()
             .map(|a| match a {
@@ -310,20 +315,27 @@ unsafe impl Sync for CpuCall {}
 impl Capturable for CpuBackend {
     type Capture = CpuCapture;
 
-    fn begin_capture(&self) {
-        let mut recording = self.recording.lock().unwrap();
-        assert!(
-            recording.is_none(),
-            "begin_capture: this device is already recording"
-        );
-        *recording = Some(Vec::new());
+    unsafe fn begin_capture(&self) {
+        // The lock is let go before the panic, so it isn't poisoned.
+        let already = {
+            let mut recording = self
+                .recording
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let already = recording.is_some();
+            if !already {
+                *recording = Some(Vec::new());
+            }
+            already
+        };
+        assert!(!already, "begin_capture: this device is already recording");
     }
 
-    fn end_capture(&self) -> Result<CpuCapture, String> {
+    unsafe fn end_capture(&self) -> Result<CpuCapture, String> {
         let calls = self
             .recording
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .take()
             .ok_or("end_capture: this device isn't recording")?;
         Ok(CpuCapture {

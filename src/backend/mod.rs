@@ -227,11 +227,19 @@ pub trait Capturable: Dispatch {
     /// device are recorded instead of run.
     ///
     /// Panics if this device is already recording.
-    fn begin_capture(&self);
+    ///
+    /// # Safety
+    /// While a recording is open, every `execute_raw` on this device belongs
+    /// to the caller's recording, which checks each call again before a
+    /// replay. The safe layer is the only caller that keeps this.
+    unsafe fn begin_capture(&self);
 
     /// Stops recording and returns what was recorded. Fails if this device
     /// isn't recording.
-    fn end_capture(&self) -> Result<Self::Capture, String>;
+    ///
+    /// # Safety
+    /// Ends only a recording the caller began with `begin_capture`.
+    unsafe fn end_capture(&self) -> Result<Self::Capture, String>;
 
     /// Queues the recorded calls to run again, in order. Doesn't wait for
     /// them to finish. Each node runs with its current meta, so an
