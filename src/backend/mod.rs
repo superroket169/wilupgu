@@ -280,8 +280,42 @@ pub trait Areable: Storage {
     ) -> Result<Carved<'a, Self::Buffer>, String>;
 }
 
-/// A buffer cut out of an `Area`. It can't outlive the area, and its buffer
-/// is never handed out by value, so the borrow can't be escaped.
+/// A buffer cut out of an `Area`. It can't outlive the area: outside this
+/// crate its buffer is reached only as `&Buf`, so it can't be moved out,
+/// not even by `mem::swap` or `mem::replace` through a `&mut Buf`.
+///
+/// ```
+/// # use wilupgu::backend::Areable;
+/// # use wilupgu::backends::CpuBackend;
+/// # use wilupgu::prelude::*;
+/// # fn main() -> Result<(), Error> {
+/// let dev = ComputeDevice::<CpuBackend>::first()?;
+/// let raw = dev.raw();
+/// let area = raw.reserve(64);
+/// let carved = raw.carve(&area, 16).map_err(Error::Backend)?;
+/// let _ = carved.buffer();
+/// drop(carved);
+/// raw.release(area);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Swapping another buffer in would let the carved one outlive the area.
+///
+/// ```compile_fail,E0624
+/// # use wilupgu::backend::{Areable, Storage};
+/// # use wilupgu::backends::CpuBackend;
+/// # use wilupgu::prelude::*;
+/// # fn main() -> Result<(), Error> {
+/// let dev = ComputeDevice::<CpuBackend>::first()?;
+/// let raw = dev.raw();
+/// let area = raw.reserve(64);
+/// let mut carved = raw.carve(&area, 16).map_err(Error::Backend)?;
+/// let mut other = raw.alloc_raw(4).map_err(Error::Backend)?;
+/// std::mem::swap(carved.buffer_mut(), &mut other);
+/// # Ok(())
+/// # }
+/// ```
 pub struct Carved<'a, Buf> {
     buf: Buf,
     _area: PhantomData<&'a ()>,
@@ -300,7 +334,8 @@ impl<Buf: Buffer> Carved<'_, Buf> {
         &self.buf
     }
 
-    pub fn buffer_mut(&mut self) -> &mut Buf {
+    // Only for the safe layer, which never moves the buffer out.
+    pub(crate) fn buffer_mut(&mut self) -> &mut Buf {
         &mut self.buf
     }
 }
