@@ -631,8 +631,11 @@ impl<'d, B: Backend + Topology> Node<'d, B> {
     pub fn update_meta(&mut self, meta: &[MetaValue]) -> Result<(), Error> {
         let shader = self.raw.signature();
         let words = meta_words(shader, meta)?;
-        self.lens = min_lens(shader, &words, self.raw.workgroups());
+        let lens = min_lens(shader, &words, self.raw.workgroups());
+        // The bounds change only once the backend holds the new meta: if it
+        // panics, the old bounds stay with the old meta.
         self.dev.raw.update_meta(&mut self.raw, &words);
+        self.lens = lens;
         self.dev.note(&[Event::Meta {
             bytes: 4 * words.len() as u64,
         }]);
