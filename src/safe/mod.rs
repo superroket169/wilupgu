@@ -137,16 +137,14 @@ impl<B: Backend + Topology> ComputeDevice<B> {
     /// after the pool is emptied.
     pub fn alloc(&self, kind: DataKind, len: usize) -> Result<Tensor<'_, B>, Error> {
         rules::supported_kind(self, kind)?;
-        let len = whole_words(kind, len);
+        let (len, bytes) = checked_size(kind, len)?;
         let raw = match self.pool.take(kind, len) {
             Some(buf) => buf,
-            None => match self.raw.alloc_raw(buffer_bytes(kind, len)) {
+            None => match self.raw.alloc_raw(bytes) {
                 Ok(buf) => buf,
                 Err(_) => {
                     drop(self.pool.drain());
-                    self.raw
-                        .alloc_raw(buffer_bytes(kind, len))
-                        .map_err(Error::Backend)?
+                    self.raw.alloc_raw(bytes).map_err(Error::Backend)?
                 }
             },
         };
@@ -202,15 +200,28 @@ impl<B: Backend + Topology> ComputeDevice<B> {
     }
 }
 
-// A packed kind's length is rounded up to whole host words.
-fn whole_words(kind: DataKind, len: usize) -> usize {
-    len.next_multiple_of(kind.elems_per_host_word())
+// A tensor's length, a packed kind's rounded up to whole host words, and the
+// bytes its buffer is asked for: its elements' bytes, rounded up to
+// `COPY_ALIGN` so the whole of it can always be copied. Every tensor is made
+// through this, so its length and its buffer can't disagree, and any later
+// product of a length up to it, in bits or bytes, fits a `u64`.
+fn checked_size(kind: DataKind, len: usize) -> Result<(usize, u64), Error> {
+    let words = len.checked_next_multiple_of(kind.elems_per_host_word());
+    words
+        .and_then(|words| {
+            let bytes = kind
+                .bytes_for(words)?
+                .checked_next_multiple_of(COPY_ALIGN)?;
+            Some((words, bytes))
+        })
+        .ok_or(Error::TooLarge { kind, len })
 }
 
-// The bytes a tensor's buffer is asked for: its elements' bytes, rounded up
-// to `COPY_ALIGN` so the whole of it can always be copied.
+// `checked_size`'s bytes, for a tensor that exists: they fit when it was made.
 fn buffer_bytes(kind: DataKind, len: usize) -> u64 {
-    kind.bytes_for(len).next_multiple_of(COPY_ALIGN)
+    checked_size(kind, len)
+        .expect("checked when the tensor was made")
+        .1
 }
 
 fn min_lens(shader: &Signature, words: &[u32], workgroups: Workgroups) -> Vec<usize> {
@@ -462,7 +473,8 @@ fn byte_range(
     if write && end != tensor_len && !(end as u64 * bits).is_multiple_of(align_bits) {
         return Err(Error::Misaligned { kind, element: end });
     }
-    let exact = kind.bytes_for(len);
+    // `len` is at most the tensor's, whose bytes `checked_size` found to fit.
+    let exact = kind.bytes_for(len).expect("within a checked tensor");
     Ok(ByteRange {
         start: offset as u64 * bits / 8,
         bytes: exact.next_multiple_of(COPY_ALIGN),
@@ -545,11 +557,11 @@ impl<B: Backend + Topology + Areable> DeviceArea<'_, B> {
     /// the area has no room left.
     pub fn alloc(&self, kind: DataKind, len: usize) -> Result<Tensor<'_, B>, Error> {
         rules::supported_kind(self.dev, kind)?;
-        let len = whole_words(kind, len);
+        let (len, bytes) = checked_size(kind, len)?;
         let carved = self
             .dev
             .raw
-            .carve(self.raw(), buffer_bytes(kind, len))
+            .carve(self.raw(), bytes)
             .map_err(Error::Backend)?;
         Ok(Tensor {
             id: next_id(),

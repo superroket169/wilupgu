@@ -307,3 +307,27 @@ fn a_panic_inside_a_scope_leaves_its_tensors_usable() {
         })
         .is_ok());
 }
+
+// A length whose bytes overflow a u64 used to wrap to a tiny buffer while the
+// tensor kept its huge length, so every `min_lens` check passed.
+#[test]
+fn a_length_whose_bytes_overflow_is_too_large() {
+    let dev = device(0);
+    let len = (1 << 62) + 1;
+    let kind = DataKind::F32;
+    assert_eq!(
+        dev.alloc(kind, len).err(),
+        Some(Error::TooLarge { kind, len })
+    );
+    let area = dev.reserve(64);
+    assert_eq!(
+        area.alloc(kind, len).err(),
+        Some(Error::TooLarge { kind, len })
+    );
+    // The rounding up to whole host words overflows too.
+    let (kind, len) = (DataKind::Int4, usize::MAX);
+    assert_eq!(
+        dev.alloc(kind, len).err(),
+        Some(Error::TooLarge { kind, len })
+    );
+}

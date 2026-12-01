@@ -69,6 +69,9 @@ pub enum Error {
     NoWorkgroups { shader: &'static str },
     /// The device doesn't support this kind.
     UnsupportedKind { device: String, kind: DataKind },
+    /// A tensor of `len` elements of `kind` whose size in bytes doesn't fit
+    /// a `u64`.
+    TooLarge { kind: DataKind, len: usize },
     /// Elements `offset..offset + len` don't fit a tensor of `tensor_len`.
     OutOfRange {
         offset: usize,
@@ -199,6 +202,9 @@ impl fmt::Display for Error {
             }
             Error::UnsupportedKind { device, kind } => {
                 write!(f, "device `{device}` doesn't support {kind:?}")
+            }
+            Error::TooLarge { kind, len } => {
+                write!(f, "{len} elements of {kind:?} don't fit a u64 count of bytes")
             }
             Error::OutOfRange {
                 offset,

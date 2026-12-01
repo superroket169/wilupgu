@@ -224,9 +224,11 @@ impl DataKind {
         n as usize
     }
 
-    /// Bytes that `len` elements take, rounded up to a whole byte.
-    pub fn bytes_for(self, len: usize) -> u64 {
-        (len as u64 * self.bits_per_elem() as u64).div_ceil(8)
+    /// Bytes that `len` elements take, rounded up to a whole byte; `None` if
+    /// their bits don't fit a `u64`.
+    pub fn bytes_for(self, len: usize) -> Option<u64> {
+        let bits = (len as u64).checked_mul(self.bits_per_elem() as u64)?;
+        Some(bits.div_ceil(8))
     }
 }
 

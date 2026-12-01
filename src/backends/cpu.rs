@@ -36,14 +36,19 @@ unsafe impl Send for CpuBuffer {}
 unsafe impl Sync for CpuBuffer {}
 
 impl CpuBuffer {
-    fn owned(words: usize, owner: u64) -> Self {
-        let ptr = Box::into_raw(vec![0u32; words].into_boxed_slice());
-        Self {
+    // An allocation the host can't give is an `Err`, not an abort.
+    fn owned(words: usize, owner: u64) -> Result<Self, String> {
+        let mut vec = Vec::new();
+        vec.try_reserve_exact(words)
+            .map_err(|e| format!("cpu: {words} words asked: {e}"))?;
+        vec.resize(words, 0u32);
+        let ptr = Box::into_raw(vec.into_boxed_slice());
+        Ok(Self {
             ptr: ptr.cast::<u32>(),
             words,
             owned: true,
             owner,
-        }
+        })
     }
 
     fn bytes(&self) -> &[u8] {
@@ -158,7 +163,7 @@ impl Storage for CpuBackend {
     type Buffer = CpuBuffer;
 
     fn alloc_raw(&self, bytes: u64) -> Result<CpuBuffer, String> {
-        Ok(CpuBuffer::owned(bytes.div_ceil(4) as usize, self.owner))
+        CpuBuffer::owned(bytes.div_ceil(4) as usize, self.owner)
     }
 
     unsafe fn upload_raw(&self, buf: &mut CpuBuffer, offset: u64, data: &[u8]) {

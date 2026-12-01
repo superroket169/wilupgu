@@ -14,11 +14,17 @@ fn unwrap_is_the_inverse_of_wrap() {
 
 #[test]
 fn bytes_for_follows_bits_per_elem() {
-    assert_eq!(DataKind::F32.bytes_for(0), 0);
-    assert_eq!(DataKind::F32.bytes_for(3), 12);
-    assert_eq!(DataKind::F16.bytes_for(3), 6);
-    assert_eq!(DataKind::Int8.bytes_for(5), 5);
-    assert_eq!(DataKind::Int4.bytes_for(16), 8);
+    assert_eq!(DataKind::F32.bytes_for(0), Some(0));
+    assert_eq!(DataKind::F32.bytes_for(3), Some(12));
+    assert_eq!(DataKind::F16.bytes_for(3), Some(6));
+    assert_eq!(DataKind::Int8.bytes_for(5), Some(5));
+    assert_eq!(DataKind::Int4.bytes_for(16), Some(8));
+}
+
+#[test]
+fn bytes_for_is_none_when_the_bits_overflow() {
+    assert_eq!(DataKind::F32.bytes_for((1 << 62) + 1), None);
+    assert_eq!(DataKind::Int8.bytes_for(usize::MAX), None);
 }
 
 #[test]
