@@ -70,6 +70,21 @@ were never published to crates.io.
   device (`Parent device is lost`) on Mesa's Intel driver, whose binding
   table pool runs out there. Back-to-back runs share one pass, and past
   4096 passes since the last wait the backend waits on its own. (#12)
+- A tensor whose byte count overflows a `u64` fails with
+  `Error::TooLarge`. `alloc(F32, (1 << 62) + 1)` used to ask for a 4-byte
+  buffer while the tensor kept its length, so every `min_lens` check
+  passed (a heap overflow on CUDA).
+- A carved buffer can no longer be swapped out of its `Carved` and outlive
+  its area: `Carved::buffer_mut` is crate-private.
+- Safe code can no longer start or end a backend recording through
+  `ComputeDevice::raw` behind the safe layer's back, which lost runs and
+  then poisoned the CPU backend's lock. A second `begin_capture` on the
+  CPU backend no longer poisons it.
+- `Node::update_meta` changes the node's bounds only after the backend
+  holds the new meta, so a panic there leaves the old bounds with the old
+  meta.
+- The CPU backend reports an allocation the host can't give as an `Err`
+  instead of aborting.
 
 ### Changed
 - CUDA loads a module image once and wgpu makes a pipeline once, shared by
@@ -83,6 +98,8 @@ were never published to crates.io.
   at the next wait, download, upload or `update_meta`. On an Intel HD 620,
   4000 small runs take 0.2 s on the GPU instead of 2.8 s. A log warning
   (the `log` crate) says when 1024 passes pile up between two waits.
+- README: no longer aimed at low-end hardware; the backend traits are
+  named.
 
 ### Changed (breaking)
 - `Builtin` is `PortableShader`: other crates' shaders are made with it too.
@@ -99,6 +116,12 @@ were never published to crates.io.
   moved since the recording, so a capture depends only on the memory they
   point to. A backend that takes WGSL, GLSL, SPIR-V or native code keeps
   every out-of-bounds access defined.
+- `DataKind::bytes_for` returns `Option<u64>`: `None` when the bits don't
+  fit a `u64`.
+- `Capturable::begin_capture` and `end_capture` are `unsafe fn`: while a
+  recording is open, every `execute_raw` belongs to the caller's
+  recording, which only the safe layer keeps.
+- `Carved::buffer_mut` is crate-private.
 
 ## 0.10.0 (2026-11-12)
 

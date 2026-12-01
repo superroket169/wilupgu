@@ -11,7 +11,9 @@ Borrow-checked GPU dispatch for Rust, with optional tools on top.
 - **One API on every backend:** a CPU reference backend, wgpu (Vulkan,
   Metal, DX12) and CUDA; so far tested on the CPU, on wgpu with Vulkan and
   on CUDA 13.0.
-  Bring your own backend by implementing three traits.
+  Bring your own backend by implementing `Storage`, `Dispatch` and
+  `Topology`, with their `Buffer`, `Node` and `DeviceInfo` types;
+  `Capturable` and `Areable` are optional.
 - **Optional tools on the safe layer:** describe work once and run it many
   times (plan), check a shader on two backends from the same seeded data
   (parity), compile CUDA C++ at runtime (NVRTC).
@@ -27,8 +29,7 @@ which follow the standards in
 [SHADERS.md](https://github.com/superroket169/wilupgu/blob/v0.10.0/docs/SHADERS.md).
 
 **Status: early.** Tested on CPU, an Intel iGPU (wgpu, Vulkan) and two
-NVIDIA GPUs (CUDA 13.0). Aimed at low-end
-hardware, iGPUs included.
+NVIDIA GPUs (CUDA 13.0).
 [sequexa-core](https://github.com/superroket169/sequexa-core), a sequential
 model engine, is built on wilupgu.
 
